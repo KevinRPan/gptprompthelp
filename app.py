@@ -8,7 +8,9 @@ st.set_page_config(
 from functions import (
     improve_prompt,
     answer_prompt,
-    combine_answers
+    combine_answers,
+    validate_input,
+    sanitize_input
 )
 
 sidebar_message = """
@@ -45,6 +47,15 @@ expander.write("Try running any question on your mind. The app will try to answe
 
 if user_input := st.chat_input("Ask anything"):
 
+    # Validate user input
+    is_valid, error_message = validate_input(user_input)
+    if not is_valid:
+        st.error(f"⚠️ Invalid input: {error_message}")
+        st.stop()
+
+    # Sanitize user input
+    user_input = sanitize_input(user_input)
+
     st.chat_message("user").write(user_input)
 
     with st.chat_message("assistant"):
@@ -62,14 +73,14 @@ if user_input := st.chat_input("Ask anything"):
         st_callback = StreamlitCallbackHandler(st.container())
         a_complex = answer_prompt(new_prompt_complex, callbacks=[st_callback])
 
-    st.markdown("""---""") 
+    st.markdown("""---""")
     with st.chat_message("user"):
         st.write("Describe the difference between these two answers and summarize them into a single answer.")
 
     with st.chat_message("assistant"):
         st_callback = StreamlitCallbackHandler(st.container())
         combined = combine_answers([a1,a_complex],
-                                    user_input, 
+                                    user_input,
                                     callbacks=[st_callback])
 
     st.markdown("""---""") 

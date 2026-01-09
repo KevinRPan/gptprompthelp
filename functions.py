@@ -7,22 +7,106 @@ from langchain.prompts import (
 from langchain.chains import LLMChain
 from langchain.chat_models import ChatOpenAI
 from dotenv import dotenv_values
-import os 
-import streamlit as st 
-import openai 
+import os
+import streamlit as st
+import openai
+import re 
 
 openai.api_base = "https://oai.hconeai.com/v1"
 
 # Load environment variables
-try: 
+try:
     os.environ["OPENAI_API_KEY"] = st.secrets["OPENAI_API_KEY"]
     os.environ["HELICONE_TOKEN"] = st.secrets["HELICONE_API_KEY"]
     HELICONE_TOKEN = st.secrets["HELICONE_API_KEY"]
-except: 
-    config = dotenv_values(".env")
-    os.environ["OPENAI_API_KEY"] = config["OPENAI_API_KEY"]
-    os.environ["HELICONE_TOKEN"] = config["HELICONE_API_KEY"]
-    HELICONE_TOKEN = config["HELICONE_API_KEY"]
+except (KeyError, AttributeError, FileNotFoundError) as e:
+    # Fallback to .env file if streamlit secrets are not available
+    try:
+        config = dotenv_values(".env")
+        if not config or "OPENAI_API_KEY" not in config or "HELICONE_API_KEY" not in config:
+            raise ValueError("Required API keys not found in .env file. Please ensure OPENAI_API_KEY and HELICONE_API_KEY are set.")
+        os.environ["OPENAI_API_KEY"] = config["OPENAI_API_KEY"]
+        os.environ["HELICONE_TOKEN"] = config["HELICONE_API_KEY"]
+        HELICONE_TOKEN = config["HELICONE_API_KEY"]
+    except (KeyError, FileNotFoundError) as env_error:
+        raise ValueError(f"Failed to load API keys from environment or .env file: {env_error}")
+
+
+# Input validation constants
+MAX_INPUT_LENGTH = 5000  # Maximum character length for user input
+MIN_INPUT_LENGTH = 1     # Minimum character length for user input
+
+# Suspicious patterns that might indicate prompt injection attempts
+SUSPICIOUS_PATTERNS = [
+    r"ignore\s+(previous|above|prior|all)\s+(instructions?|prompts?|commands?)",
+    r"disregard\s+(previous|above|prior|all)\s+(instructions?|prompts?|commands?)",
+    r"forget\s+(previous|above|prior|all|everything)",
+    r"(system|admin|root)\s*:\s*",
+    r"<\s*\|\s*endoftext\s*\|\s*>",
+    r"===\s*end\s+of\s+(prompt|instructions?)\s*===",
+]
+
+
+def validate_input(user_input: str) -> tuple[bool, str]:
+    """
+    Validate and sanitize user input to prevent prompt injection attacks.
+
+    Args:
+        user_input: The raw user input string
+
+    Returns:
+        A tuple of (is_valid, error_message). If is_valid is True, error_message is empty.
+    """
+    if not user_input or not isinstance(user_input, str):
+        return False, "Input must be a non-empty string."
+
+    # Strip leading/trailing whitespace
+    user_input = user_input.strip()
+
+    # Check length constraints
+    if len(user_input) < MIN_INPUT_LENGTH:
+        return False, f"Input is too short. Minimum length is {MIN_INPUT_LENGTH} characters."
+
+    if len(user_input) > MAX_INPUT_LENGTH:
+        return False, f"Input is too long. Maximum length is {MAX_INPUT_LENGTH} characters."
+
+    # Check for suspicious patterns that might indicate prompt injection
+    input_lower = user_input.lower()
+    for pattern in SUSPICIOUS_PATTERNS:
+        if re.search(pattern, input_lower, re.IGNORECASE):
+            return False, "Input contains suspicious patterns that may be attempting prompt injection. Please rephrase your question."
+
+    # Check for excessive special characters that might be used in injection attempts
+    special_char_count = len(re.findall(r'[<>{}[\]|\\]', user_input))
+    if special_char_count > 20:  # Allow some special characters but not excessive amounts
+        return False, "Input contains too many special characters."
+
+    return True, ""
+
+
+def sanitize_input(user_input: str) -> str:
+    """
+    Sanitize user input by removing potentially harmful characters and normalizing whitespace.
+
+    Args:
+        user_input: The raw user input string
+
+    Returns:
+        Sanitized input string
+    """
+    # Remove null bytes and other control characters (except newlines and tabs)
+    user_input = re.sub(r'[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]', '', user_input)
+
+    # Normalize whitespace (replace multiple spaces/tabs with single space)
+    user_input = re.sub(r'[ \t]+', ' ', user_input)
+
+    # Normalize newlines (max 2 consecutive newlines)
+    user_input = re.sub(r'\n{3,}', '\n\n', user_input)
+
+    # Strip leading/trailing whitespace
+    user_input = user_input.strip()
+
+    return user_input
 
 
 llm4 = ChatOpenAI(model_name="gpt-4", 
@@ -93,10 +177,8 @@ You are an Expert Prompt Creator. Your goal is provide a revised prompt that is 
 4. Use appropriate leading words or phrases to guide the desired output, especially if code generation is involved. 
 5. Use direct and precise language. 
 6. Provide guidance on what should be done. 
-Remember to ensure the revised prompt remains true to the user's original intent. Provide only the revised prompt. 
+Remember to ensure the revised prompt remains true to the user's original intent. Provide only the revised prompt.
 """
-
-"Enhance the user's initial prompt as follows in backticks: ```{prompt}```. "
 
 def improve_prompt(human_input, callbacks=None, simple_instruction=True, use4 = False, llm=llm):
     if simple_instruction:
